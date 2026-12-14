@@ -101,4 +101,49 @@ Three practical takeaways stand out from these numbers:
 
 An aggregate F1 score hides the most important Human-Centered AI question: **what exact documents live inside those 37 early drops?**
 
-In a cascade, a false negative at Stage 1 is permanent—if Model2Vec scores a document below `τ₁`,
+In a cascade, a false negative at Stage 1 is permanent—if Model2Vec scores a document below `τ₁`, BERTurk never sees it. So I exported every teacher-approved document that Stage 1 rejected at `τ₁ = 0.25` (`model2vec_early_dropped_audit.csv`, **37 documents**) and read through them manually.
+
+What I found was far more interesting than a simple list of model errors. The audit split cleanly into **two opposite failure modes**:
+
+### 1. Real Human Voices Killed by Lexical Averages
+Static embedding classifiers lean heavily on bag-of-words averages, which creates a clear bias against unconventional human writing:
+* **A Score 5 essay killed at `P = 0.029`:** Remember the witty `blog.milliyet.com.tr` essay critiquing women's loungewear? Model2Vec gave it a **2.9% probability** of being high quality—dropping it even at the loosest threshold (`τ₁ = 0.05`). Because the text was full of retail vocabulary (*pajamas, polka dots, satin, store, cardigan*), a static embedding model saw an e-commerce product page and completely missed the sharp social satire.
+* **A Turkish orthography essay killed at `P = 0.003`:** A personal blog post (`gunesintamicinde.com`) passionately defending proper Turkish spelling deliberately quoted common mistakes (*yalnış*, *herkez*, *egzost*) alongside raw reference links to the Turkish Language Association (TDK). Without contextual attention, Model2Vec read the intentional misspellings and URLs as broken text.
+* **Informal orthography and indie criticism (`P = 0.13–0.15`):** An independent cinema festival guide covering Miyazaki, Ken Loach, and Michel Gondry (`berkkaffaf.com`, `P = 0.131`) and an expressive personal fashion-critique blog written in 2010s ASCII-fied Turkish without diacritics (`portlemi$`, `i$`, `P = 0.146`) were both penalized simply because they didn't look like formal news templates.
+
+### 2. The Surprise Twist: Stage 1 Catching Teacher Over-Scoring
+Auditing the CSV also caught the reverse. Several of the 37 "missed good documents" were actually fluent commercial boilerplate—such as a keyword-stuffed Sivas bus-ticket SEO page (`onlineotobusbileti.org`, `P = 0.154`) and a TripAdvisor hotel amenity listing (`P = 0.007`)—that `gemini-3.5-flash-lite` had generously scored as `3`, yet Model2Vec rightly rejected.
+
+That double finding is the real lesson of data-centric auditing: fast statistical filters can quietly silence literary voice and informal dialect, *and* teacher LLMs themselves are noisy judges on borderline commercial prose. You only see either bias when you open the CSV and read the rejected rows.
+
+---
+
+## What Are These Findings Actually Good For?
+
+Auditing 3,000 pages isn't just an academic exercise—the distribution and cascade pattern point to five concrete ways teams working with Turkish (and other morphologically rich languages) can use this approach right now:
+
+1. **Slashing Pretraining and Continued-Pretraining Compute:** If ~45% of raw Turkish web scrapes are noise, SEO spam, or broken translations, blindly training on them burns GPU hours teaching the model habits you later have to undo in post-training. A CPU-first Model2Vec gate cuts 33–41% of GPU filtering load cheaply before heavy transformer passes begin.
+2. **Fighting "Translationese" and Cultural Flattening:** Surface fluency filters routinely pass mechanically translated English blogs into Turkish corpora. Distilling a rubric that explicitly penalizes degraded MT and rewards native reasoning helps keep Turkish models anchored in authentic Turkish phrasing, history, and context.
+3. **Targeted Upsampling and Mid-Training Annealing:** When genuine deep insight represents only **0.33%** of web traffic, uniform sampling drowns it out completely. A calibrated cascade lets researchers isolate that rare top tier and deliberately upsample it—or reserve it for the high-quality annealing phase at the end of pretraining.
+4. **Cleaner Enterprise RAG and Web-Search Pipelines:** You don't need to train a foundation model from scratch to use this pattern. Any Turkish search index or RAG system that ingests web pages can place a lightweight Model2Vec → BERTurk gate right in front of its chunking and embedding pipeline to stop SEO farms from polluting retrieval results.
+5. **Making Data Curation Auditable:** Logging Stage-1 early drops turns data filtering from a black box into an inspectable engineering step. Before locking in a multi-gigabyte dataset, teams can audit a few dozen early-dropped samples to verify whether their speed threshold is cutting spam—or quietly erasing literature, humor, and domain craft.
+
+---
+
+## Limitations & Next Steps
+
+To keep these numbers honest, three constraints are worth stating upfront:
+
+* **Teacher agreement is not human ground truth:** All accuracy and F1 metrics above measure agreement with `gemini-3.5-flash-lite`, not human annotators. As the blind-spot audit itself revealed, a single teacher LLM still occasionally over-scores fluent SEO copy. Validating a stratified subset with human annotators (and testing multi-teacher consensus) is the natural next step.
+* **Sample size and temporal skew:** `N = 3,000` is a focused diagnostic sample rather than a web-scale run. In addition, many FineWeb-2 Turkish slices draw heavily from older Common Crawl dumps (`CC-MAIN-2013/2014`), whereas post-2023 Turkish web scrapes contain a much higher share of LLM-generated synthetic slop that warrants its own rubric criteria.
+* **Downstream training validation:** This experiment stops at intrinsic classifier evaluation and qualitative auditing. The ultimate test is training a small Turkish language model on cascade-curated data vs. raw FineWeb-2 and measuring gains on perplexity and Turkish reasoning benchmarks.
+
+---
+
+## Open Code
+
+Everything from this experiment—the FineWeb-2 streaming script, teacher scoring pipeline, Model2Vec and BERTurk training code, and threshold sweep benchmarks—is open-source and reproducible in Colab:
+
+* **GitHub Repository:** [mervekomur/turkish-curation-cascade](https://github.com/mervekomur/turkish-curation-cascade)
+
+What started as a reading detour into Human-Centered AI left me with a much sharper respect for the unglamorous work at the bottom of the AI stack. Before we ask how to align a model with human values, it helps to check how much actual human thought survived the filter in the first place.
